@@ -336,15 +336,21 @@ def load_model_and_tokenizer(config: dict):
             offload_kwargs["offload_layers"] = resolved_offload
             print(f"Using Unsloth offload_layers={resolved_offload} (VRAM={total_vram_gb:.2f}GB)")
 
-        model, tokenizer = FastLanguageModel.from_pretrained(
-            model_name=model_name,
-            max_seq_length=max_seq_length,
-            dtype=None,
-            load_in_4bit=load_in_4bit,
-            full_finetuning=False,
-            token=hf_token,
-            **offload_kwargs,
-        )
+        orig_cwd = os.getcwd()
+        try:
+            if os.path.exists("/content") and os.path.isdir("/tmp"):
+                os.chdir("/tmp")
+            model, tokenizer = FastLanguageModel.from_pretrained(
+                model_name=model_name,
+                max_seq_length=max_seq_length,
+                dtype=None,
+                load_in_4bit=load_in_4bit,
+                full_finetuning=False,
+                token=hf_token,
+                **offload_kwargs,
+            )
+        finally:
+            os.chdir(orig_cwd)
         model._is_unsloth = True
     except (ImportError, Exception) as err:
         print(f"Unsloth unavailable ({err}), falling back to Transformers + BitsAndBytes...")
@@ -400,6 +406,8 @@ def setup_lora(model, config: dict):
             random_state=int(config.get("training", {}).get("seed", 3407)),
         )
     else:
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()
         peft_config = LoraConfig(
             r=lora_r,
             lora_alpha=lora_alpha,

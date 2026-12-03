@@ -90,9 +90,10 @@ def main() -> int:
         )
     else:
         msg = (
-            f"[llm-sft-kit] eval-platform is DISABLED (`evalctl` found, but {detail}). "
-            "Do NOT invoke `eval-platform` unless the user starts the backend or requests `--in-process` mode, "
-            "and do NOT create ad-hoc local evaluation fallback scripts."
+            f"[llm-sft-kit] eval-platform backend is NOT READY at session start (evalctl={evalctl_bin}, {detail}). "
+            "Do NOT proactively invoke `eval-platform` yet and do NOT create ad-hoc local evaluation fallback scripts. "
+            "If the user later starts the backend or explicitly requests evaluation, first re-probe with "
+            "`evalctl system health` (or use `--in-process` mode if requested); once healthy, proceed with the `eval-platform` skill."
         )
 
     print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}, ensure_ascii=False))

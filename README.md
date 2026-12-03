@@ -43,7 +43,7 @@ llm-sft-kit/
 2. **Colab 调度（可选）**：本机安装 Microsoft Edge，默认通过 `COLAB_MCP_EDGE_CDP_PORT=9333` 连接。
 3. **外置评测平台 `eval-platform`（可选）**：
    - 插件仅内置 `evalctl` 操作指南与门控脚本，不包含评测后端源码；是否额外安装 `evalctl` CLI 并启动后端（默认 `:9021`）由使用方自行决定。
-   - 会话启动时 `SessionStart` 钩子会自动探测环境：若 `evalctl` 与后端就绪则放行对接流程；若未安装、服务未启动，或在项目根目录放置了 `.eval_disabled`，插件会明确禁用 `eval-platform` 技能，且不会降级生成临时本地评测脚本。
+   - 会话启动时 `SessionStart` 钩子会自动探测环境：若 `evalctl` 与后端就绪则放行对接流程；若未安装或在项目根目录放置了 `.eval_disabled`，插件会明确禁用 `eval-platform` 技能；若已安装 `evalctl` 但后端暂未启动，则提示暂未就绪（后续用户开启服务或主动要求评测时，Agent 会先运行 `evalctl system health` 重新探活再调用），且不会降级生成临时本地评测脚本。
 4. **Google Drive（可选）**：推荐通过 Google Drive 桌面端同步本机与 Colab 云端工作目录，方便本地 Agent 直接修改代码并由 Notebook 单元格执行，减少传输与读取开销；如不使用 Drive，也可自行改用 Git 或 Hugging Face Hub 同步。
 
 ## 安装与挂载方式

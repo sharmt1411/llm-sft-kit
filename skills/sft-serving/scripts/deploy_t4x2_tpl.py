@@ -395,7 +395,7 @@ async def openai_chat_completions(req: ChatCompletionRequest):
     return StreamingResponse(_sse_generator(), media_type="text/event-stream")
 
 
-def start_public_tunnel(port: int) -> str:
+def start_public_tunnel(port: int, timeout_s: int = 60, cf_log_path: str = "/tmp/cf.log") -> str:
     ngrok_token = get_secret("NGROK_AUTHTOKEN")
     if ngrok_token:
         try:
@@ -415,22 +415,35 @@ def start_public_tunnel(port: int) -> str:
         )
         os.chmod(cf_bin, 0o755)
 
-    proc = subprocess.Popen(
-        [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
-    deadline = time.time() + 30
+    with open(cf_log_path, "wb") as log_f:
+        proc = subprocess.Popen(
+            [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}"],
+            stdout=log_f,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+    deadline = time.time() + max(15, int(timeout_s))
     while time.time() < deadline:
-        line = proc.stdout.readline() if proc.stdout else ""
-        if not line:
-            time.sleep(0.2)
-            continue
-        m = re.search(r"(https://[a-zA-Z0-9-]+\.trycloudflare\.com)", line)
-        if m:
-            return m.group(1)
+        try:
+            with open(cf_log_path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            m = re.search(r"(https://[a-zA-Z0-9-]+\.trycloudflare\.com)", content)
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+        if proc.poll() is not None:
+            break
+        time.sleep(0.5)
+
+    print(f"[WARNING] cloudflared failed to expose a public URL within {timeout_s}s (exit={proc.poll()}). Tail of {cf_log_path}:")
+    try:
+        with open(cf_log_path, "r", encoding="utf-8", errors="replace") as f:
+            tail_lines = f.readlines()[-30:]
+        print("".join(tail_lines).strip() or "(empty log)")
+    except OSError as exc:
+        print(f"(failed to read {cf_log_path}: {exc})")
     return ""
 
 
@@ -467,6 +480,8 @@ def main():
     print(f"Local endpoint: http://127.0.0.1:{args.port}/v1/chat/completions")
     if public_url:
         print(f"Public endpoint: {public_url}/v1/chat/completions")
+    elif not args.no_tunnel:
+        print("Public endpoint: unavailable (check /tmp/cf.log or start cloudflared manually)")
 
     try:
         while server_thread.is_alive():

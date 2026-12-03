@@ -12,6 +12,8 @@ description: >-
 
 Use this workflow whenever running, monitoring, or stopping training/evaluation jobs on Google Colab through `sft-colab` MCP tools.
 
+> **Lazy MCP 命名空间提示**：在插件安装后，`sft-colab` 可能以带插件前缀的 Lazy MCP 形式注册（例如 `llm-sft-kit_sft-colab`），不会直接出现在顶层工具列表中。调用前请先检查 `<mcp_servers>` 列表并通过 `call_mcp_tool`（或对应 MCP 工具调用方式）访问，切勿因顶层未见而误判为未加载。
+
 ## 0. 多项目并发冲突检测与端口隔离（仅在启用 Colab 且连接前检查）
 
 当确认本项目使用 Colab、准备**调用 `open_colab_browser_connection` 之前**，先判定是否存在**真实的活跃浏览器/会话冲突**，避免误报或顶掉别的项目的 Colab 连接：
@@ -32,16 +34,21 @@ Use this workflow whenever running, monitoring, or stopping training/evaluation 
 ## 1. 训练环境与连接顺序
 1. **浏览器层连接**：调用 `open_colab_browser_connection` 并传入插件 `rules/AGENTS.md` 中记录的完整 `COLAB_NOTEBOOK_URL`。**在连接成功前禁止调用其他 `sft-colab` 工具**；若连接失败应重连，多次失败须提示用户手动介入（如登录账号或打开目标 Notebook）。
 2. **算力层连接与硬件切换**：
-   - 切换运行时规格（如训练用 A100、推理评测/冒烟用 L4/T4）与挂载 Google Drive 均需由用户手动操作确认。
+   - 切换运行时规格（如训练用 A100、推理评测/冒烟用 L4/T4）与挂载 Google Drive 均需由用户手动操作确认；**务必在 MCP 拉起的专用 Edge 调试窗口中操作**，切勿在其他普通浏览器窗口切换加速器或挂载云盘，以免造成前后端会话割裂。
    - 用户就绪后调用 `connect_runtime` 并运行 `check_gpu` 校验显存与显卡型号。
+   - 若刚切换加速器或刚完成 `connect_runtime` 时，`check_gpu` / `run_shell_command` 报 `terminal endpoint is not available`，属于 Colab 终端初始化短暂延迟：等待 3~5 秒重试即可（或先运行一次轻量代码单元格唤醒内核后再重试）。
    - **每次切换加速器或重建运行时后会话都会断开**，必须重新走一遍 `open_colab_browser_connection` -> `connect_runtime` -> `check_gpu` -> 依赖校验。
 3. **运行时依赖校验与按需安装（每次新建/切换运行时必查）**：
    - Colab 默认镜像通常预装了 `torch`/`transformers`，但**缺少 `unsloth`、`trl`、`bitsandbytes` 等训练依赖**，且每次重建/切换 GPU 运行时都会清空非预装包。
-   - `connect_runtime` 就绪后，先执行一次轻量 import 探测：
+   - `connect_runtime` 就绪后，先执行一次轻量 import 与版本探测：
      ```bash
-     python -c "import unsloth, trl, peft, bitsandbytes, datasets, accelerate, yaml, huggingface_hub; print('deps ok')"
+     python -c "import unsloth, trl, peft, bitsandbytes, datasets, accelerate, yaml, huggingface_hub, transformers; print('deps ok:', transformers.__version__, trl.__version__)"
      ```
-   - 若缺包，再按需执行 Colab 兼容安装（注意避免破坏 Colab 原生 `torch`/CUDA 版本匹配，例如按 Unsloth 官方 Colab 方式安装或仅补装缺失库），验证 import 通过后再运行训练脚本。
+   - **版本冲突预警（Colab 新镜像）**：Colab 新版镜像（如 Python 3.13）可能预装 `transformers 5.x` 与 `trl 1.x`，直接安装 `unsloth` 容易在模型/分词器加载阶段触发 `convert_to_native_format` 的 `JSONDecodeError`。若缺包或命中上述兼容冲突，建议锁定稳定组合（同时注意避免覆盖 Colab 原生 `torch`/CUDA）：
+     ```bash
+     pip install -q --no-deps unsloth unsloth_zoo bitsandbytes peft accelerate datasets trl==0.24.0 transformers==4.57.3
+     ```
+     安装后再次验证 `import` 与版本号，确认通过后再启动训练脚本。
 
 ## 2. Google Drive 文件同步设置与缓存隔离
 
@@ -67,7 +74,7 @@ Use this workflow whenever running, monitoring, or stopping training/evaluation 
 
 ## 4. 前台执行（标准启动单元格）、1/10 进度跟踪与实例释放
 
-- **单元格前台运行**：长耗时训练必须通过 `add_code_cell` / `patch_cell` + `run_code_cell` 在 Notebook 单元格前台执行（不要挂纯后台进程而让笔记本前端空闲，否则 Colab 会回收实例）。`run_shell_command` 仅用于短平快排查。
+- **单元格前台运行与 `timeoutSeconds` 约定**：长耗时训练或常驻推理服务必须通过 `add_code_cell` / `patch_cell` + `run_code_cell` 在 Notebook 单元格前台执行（不要挂纯后台进程而让笔记本前端空闲，否则 Colab 会回收实例）。调用 `run_code_cell` 启动长耗时单元格时，**`timeoutSeconds` 固定传 `30~60`**（切勿传 `180`，容易撞上 MCP 客户端自身的 3 分钟 RPC 超时线导致 `context deadline exceeded`）；超时返回后单元格仍会在 Colab 后台继续执行，随后通过 `schedule` + `read_cell_outputs` 巡检。`run_shell_command` 仅用于短平快排查。
 - **标准启动单元格模板**（先在内核注入 Secrets 到 `os.environ`，再切换目录并前台拉起 `!python`）：
   ```python
   import os
@@ -88,3 +95,5 @@ Use this workflow whenever running, monitoring, or stopping training/evaluation 
   ```
 - **1/10 间隔巡检**：训练正常启动后，根据步数与单步耗时预估总时长，默认使用 `schedule` 按约总时长的 **1/10** 间隔设置定时任务检查进度，用 `read_cell_outputs` 读取最新约 20 行（或 `tail` 日志）向用户反馈状态，避免死循环轮询。
 - **安全释放实例**：确认 `meta.json`、`NOTES.md`、`logs/train.log` 落盘且 HF Hub 上传完成后，通过 `runtime.unassign()`（`train.py --auto_disconnect` 已内置）或 `shutdown_runtime` 释放算力配额。
+  - **释放前先清空占用内核的常驻服务**：若当前有常驻推理/训练单元格（如 `deploy_serving.py` 的 Uvicorn 循环）占着 Jupyter 内核，直接调用 `shutdown_runtime` 会导致注入的 `runtime.unassign()` 排队卡死超时。请先通过 `run_shell_command` 停止前台进程（如 `pkill -f deploy_serving.py`）或中断内核，确认单元格已结束再调用 `shutdown_runtime`。
+  - **`RuntimeManagementError` 兜底**：免费 T4 等实例调用 `runtime.unassign()` 时偶发 `RuntimeManagementError: Unable to request VM unassignment`；遇到该错误时，明确提示用户在 Colab 页面右上角手动点击“断开连接并删除运行时”。

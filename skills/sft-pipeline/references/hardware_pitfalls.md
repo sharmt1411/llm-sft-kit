@@ -9,9 +9,11 @@ Distilled cross-experiment rules for LLM LoRA/SFT workloads:
 2. **Inference Memory-Bandwidth Wall**:
    - Autoregressive token generation at batch=1 is memory-bandwidth bound. For 4-bit 27B (~15GB weights), L4 (300 GB/s) physically caps around ~4–5 tok/s even with zero CPU offload. Do not misdiagnose bandwidth ceilings as CPU offloading without checking `hf_device_map` and VRAM allocation.
 3. **TRL / Transformers Compatibility**:
+   - Colab newer images (e.g., Python 3.13) may preinstall `transformers 5.x` and `trl 1.x`, which can break `unsloth` (`JSONDecodeError` in `convert_to_native_format`). Pin `transformers==4.57.3` and `trl==0.24.0` when using Unsloth on Colab.
    - Inspect `SFTTrainer.__init__` signature to pass `processing_class` (TRL >= 0.12 / 1.x) or `tokenizer` (older TRL).
    - `apply_chat_template(..., tokenize=True)` may return `BatchEncoding` or nested `[[...]]` in newer Transformers / multimodal Processors; always unwrap to `list[int]` before slicing labels.
    - Multimodal Processors (e.g., VL processors) must be called with `tokenizer(text=..., ...)` keyword argument or unwrapped via `getattr(processor, "tokenizer", processor)`.
+   - On Google Drive FUSE mounts (`/content/drive/...`), temporarily `os.chdir("/tmp")` around `FastLanguageModel.from_pretrained(...)` to avoid `TokenizerFast` empty-file JSON errors from FUSE write-back lag; in the Transformers + BitsAndBytes fallback branch, always call `model.enable_input_require_grads()` before `get_peft_model(...)` when gradient checkpointing is enabled.
 4. **Validation Inflection & `eval_steps` Budget**:
    - Multi-epoch dense SFT often hits best `eval_loss` around epoch 2.5–3.5 while later epochs over-sharpen confidence; keep `load_best_model_at_end=True` and `metric_for_best_model="eval_loss"`.
    - With >= 500 validation samples, `eval_steps=50` can consume 30–40% of total wall time; prefer `100–150`.
