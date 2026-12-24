@@ -3,8 +3,8 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "python scripts/check_runtime_env.py",
-        "timeout": 5
+        "command": "python scripts/check_runtime_env.py || python3 scripts/check_runtime_env.py",
+        "timeout": 10
       }
     ]
   }

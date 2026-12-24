@@ -23,7 +23,8 @@ project/
 ├── scripts/                          # 进 git
 │   ├── prepare_data.py               # raw -> processed/vN
 │   ├── train.py                      # 合并配置、生成 config.yaml 和 meta.json
-│   └── deploy_serving.py             # 部署 OpenAI 兼容 SSE 推理接口
+│   ├── deploy_serving.py             # 部署 OpenAI 兼容 SSE 推理接口
+│   └── sync_drive.py                 # 基于 rclone 按需推拉代码、私有数据与轻量训练产物
 │
 ├── runs/                             # 每次训练一个目录
 │   └── YYYY-MM-DD_exp_XXXX_desc/

@@ -31,9 +31,13 @@ def main() -> int:
     parser.add_argument("--target-dir", type=str, default=".", help="Target project directory")
     parser.add_argument("--model", type=str, default="", help="Base model name or path")
     parser.add_argument("--enable-thinking", action="store_true", help="Default enable_thinking=true (default false)")
+    parser.add_argument("--compute-target", type=str, default="", help="Compute target: colab | kaggle | local")
+    parser.add_argument("--colab-notebook-url", type=str, default="", help="Colab notebook URL when compute-target=colab")
     parser.add_argument("--hf-repo", type=str, default="", help="Optional Hugging Face repo ID for LoRA push")
-    parser.add_argument("--colab-drive-dir", type=str, default="", help="Optional Colab Drive mount path")
-    parser.add_argument("--no-eval-platform", action="store_true", help="Create .eval_disabled marker")
+    parser.add_argument("--rclone-remote", type=str, default="", help="Optional rclone remote target (e.g. gdrive:ColabWork/<project>)")
+    parser.add_argument("--colab-drive-dir", type=str, default="", help="Optional Colab Drive mount path (e.g. /content/drive/MyDrive/ColabWork/<project>)")
+    parser.add_argument("--eval-platform", type=str, default="", help="Eval platform mode: enabled | disabled | pending")
+    parser.add_argument("--no-eval-platform", action="store_true", help="Create .eval_disabled marker and set eval_platform=disabled")
     parser.add_argument("--force", action="store_true", help="Overwrite existing script/config templates")
     args = parser.parse_args()
 
@@ -50,14 +54,21 @@ def main() -> int:
     # 2. Copy standard scripts from plugin templates
     pipeline_scripts = PLUGIN_ROOT / "skills" / "sft-pipeline" / "scripts"
     serving_scripts = PLUGIN_ROOT / "skills" / "sft-serving" / "scripts"
+    colab_scripts = PLUGIN_ROOT / "skills" / "colab-ops" / "scripts"
     _copy_if_needed(pipeline_scripts / "prepare_data_tpl.py", root / "scripts" / "prepare_data.py", args.force)
     _copy_if_needed(pipeline_scripts / "train_sft_tpl.py", root / "scripts" / "train.py", args.force)
     _copy_if_needed(serving_scripts / "deploy_t4x2_tpl.py", root / "scripts" / "deploy_serving.py", args.force)
+    _copy_if_needed(colab_scripts / "sync_drive_tpl.py", root / "scripts" / "sync_drive.py", args.force)
 
     # 3. Config templates
+    eval_platform_val = "disabled" if args.no_eval_platform else (args.eval_platform.strip() or "pending")
     base_yaml = (
         "project:\n"
+        f'  compute_target: "{args.compute_target}"\n'
+        f'  colab_notebook_url: "{args.colab_notebook_url}"\n'
+        f'  rclone_remote: "{args.rclone_remote}"\n'
         f'  colab_dir: "{args.colab_drive_dir}"\n'
+        f'  eval_platform: "{eval_platform_val}"\n'
         "\n"
         "model:\n"
         f'  name_or_path: "{args.model}"\n'
@@ -125,15 +136,20 @@ def main() -> int:
         "!/data/**/.gitkeep\n"
         "runs/**/checkpoints/\n"
         "/runs/\n"
+        "/final_adapter/\n"
         "*.pt\n"
         "*.bin\n"
         "*.safetensors\n"
         "*.pth\n"
+        "*.ckpt\n"
         "__pycache__/\n"
         "*.py[cod]\n"
         "unsloth_compiled_cache/\n"
         ".venv/\n"
         "venv/\n"
+        ".env\n"
+        ".env.*\n"
+        ".git_commit\n"
         ".DS_Store\n"
         "Thumbs.db\n"
         "desktop.ini\n"

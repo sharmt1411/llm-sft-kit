@@ -10,6 +10,23 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
+ALLOWED_PLUGIN_KEYS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "logo",
+    "suggestedPrompts",
+    "disabled",
+}
+KEBAB_CASE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+SKILL_WARN_MAX_LINES = 150
+SKILL_WARN_MAX_BYTES = 10 * 1024
+
 
 def sync_eval_platform_from_file(src_skill: Path, dest_dir: Path) -> None:
     if not src_skill.exists():
@@ -18,7 +35,7 @@ def sync_eval_platform_from_file(src_skill: Path, dest_dir: Path) -> None:
     # Copy SKILL.md verbatim to preserve byte-for-byte parity with upstream.
     shutil.copy2(src_skill, dest_dir / "SKILL.md")
 
-    # Sync optional sibling directories (references/, scripts/) if present
+    # Sync optional sibling directories (references/, scripts/) and prune stale ones
     for sub in ("references", "scripts", "examples", "resources"):
         src_sub = src_skill.parent / sub
         dst_sub = dest_dir / sub
@@ -26,6 +43,9 @@ def sync_eval_platform_from_file(src_skill: Path, dest_dir: Path) -> None:
             if dst_sub.exists():
                 shutil.rmtree(dst_sub)
             shutil.copytree(src_sub, dst_sub)
+        elif dst_sub.exists():
+            shutil.rmtree(dst_sub)
+            print(f"[prune] Removed stale {dst_sub} (absent in upstream)")
 
 
 def sync_eval_platform_from_git(repo_url: str, subpath: str, branch: str | None, dest_dir: Path) -> None:
@@ -39,15 +59,33 @@ def sync_eval_platform_from_git(repo_url: str, subpath: str, branch: str | None,
         sync_eval_platform_from_file(src_skill, dest_dir)
 
 
-def validate_plugin_bundle(root: Path) -> list[str]:
+def _strip_fenced_code_blocks(text: str) -> str:
+    return re.sub(r"```[\s\S]*?```", "", text)
+
+
+def validate_plugin_bundle(root: Path) -> tuple[list[str], list[str]]:
     errors: list[str] = []
+    warnings: list[str] = []
+
     for json_file in ("plugin.json", "mcp_config.json", "hooks.json"):
         p = root / json_file
         if p.exists():
             try:
-                json.loads(p.read_text(encoding="utf-8"))
+                parsed = json.loads(p.read_text(encoding="utf-8"))
             except Exception as exc:
                 errors.append(f"Invalid JSON in {p}: {exc}")
+                continue
+            if json_file == "plugin.json":
+                if not isinstance(parsed, dict):
+                    errors.append("plugin.json root must be a JSON object")
+                else:
+                    unknown = sorted(set(parsed.keys()) - ALLOWED_PLUGIN_KEYS)
+                    if unknown:
+                        errors.append(f"Unknown top-level keys in plugin.json: {unknown}")
+                    logo_rel = parsed.get("logo")
+                    if logo_rel:
+                        if not (root / str(logo_rel)).exists():
+                            errors.append(f"plugin.json logo target not found: {logo_rel}")
         elif json_file == "plugin.json":
             errors.append("Missing required plugin.json")
 
@@ -58,7 +96,15 @@ def validate_plugin_bundle(root: Path) -> list[str]:
             if not skill_md.exists():
                 errors.append(f"Missing SKILL.md in {skill_folder}")
                 continue
-            text = skill_md.read_text(encoding="utf-8")
+            raw_bytes = skill_md.read_bytes()
+            text = raw_bytes.decode("utf-8")
+            line_count = len(text.splitlines())
+            if line_count > SKILL_WARN_MAX_LINES or len(raw_bytes) > SKILL_WARN_MAX_BYTES:
+                warnings.append(
+                    f"{skill_md.relative_to(root)} is large ({line_count} lines, {len(raw_bytes)} bytes); "
+                    "consider moving details into references/"
+                )
+
             m = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", text)
             if not m:
                 errors.append(f"Missing YAML frontmatter in {skill_md}")
@@ -67,9 +113,30 @@ def validate_plugin_bundle(root: Path) -> list[str]:
             name_m = re.search(r"^name\s*:\s*(.+)$", fm, flags=re.MULTILINE)
             if not name_m or not name_m.group(1).strip().strip("\"'"):
                 errors.append(f"Missing `name` in {skill_md}")
+            else:
+                skill_name = name_m.group(1).strip().strip("\"'")
+                if not KEBAB_CASE_RE.match(skill_name):
+                    errors.append(f"Skill `name` must be lowercase kebab-case in {skill_md}: `{skill_name}`")
+                if skill_name != skill_folder.name:
+                    errors.append(
+                        f"Skill `name` (`{skill_name}`) does not match folder name (`{skill_folder.name}`) in {skill_md}"
+                    )
             if not re.search(r"^description\s*:", fm, flags=re.MULTILINE):
                 errors.append(f"Missing `description` in {skill_md}")
-    return errors
+
+            body = _strip_fenced_code_blocks(text[m.end():])
+            for raw_target in MD_LINK_RE.findall(body):
+                target = raw_target.strip().strip("<>")
+                if not target or target.startswith(("http://", "https://", "mailto:", "#", "file://")):
+                    continue
+                target_path = target.split("#", 1)[0].strip()
+                if not target_path:
+                    continue
+                resolved = (skill_folder / target_path).resolve()
+                if not resolved.exists():
+                    errors.append(f"Broken relative link `{raw_target}` in {skill_md.relative_to(root)}")
+
+    return errors, warnings
 
 
 def export_dist(src_root: Path, dist_dir: Path) -> None:
@@ -124,7 +191,9 @@ def main() -> int:
         sync_eval_platform_from_git(args.eval_repo_url, args.eval_skill_subpath, args.branch, eval_dest)
         print(f"Synced eval-platform skill from git: {args.eval_repo_url}")
 
-    errors = validate_plugin_bundle(PLUGIN_ROOT)
+    errors, warnings = validate_plugin_bundle(PLUGIN_ROOT)
+    for warn in warnings:
+        print(f"WARNING: {warn}")
     if errors:
         for err in errors:
             print(f"ERROR: {err}")

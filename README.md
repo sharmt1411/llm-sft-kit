@@ -24,16 +24,17 @@
 ```text
 llm-sft-kit/
 ├── plugin.json                 # 插件清单
+├── assets/logo.svg             # 插件图标
 ├── mcp_config.json             # 接入 better_colab_MCP（服务名 sft-colab，已启用 --core-only）
 ├── hooks.json                  # SessionStart 环境探测：控制 eval-platform 技能门控
-├── rules/AGENTS.md             # 实验目录、增量配置、训后记录与云端缓存隔离规范
+├── rules/AGENTS.md             # 只读通用约束：目录边界、训后记录、云端安全与评测门控
 ├── scripts/
 │   └── check_runtime_env.py    # 探测 evalctl 与外置评测平台后端连通状态
 └── skills/
-    ├── sft-init/               # 建项期使用：参数收集、目录生成、回填插件 rules/AGENTS.md 槽位与环境验收
+    ├── sft-init/               # 建项期使用：参数收集、脚手架生成（写入目标项目 configs/base.yaml）与环境验收
     ├── sft-pipeline/           # 日常实验闭环：ChatML 数据准备、4-bit LoRA SFT 训练与归档复盘
     ├── sft-serving/            # 单卡/双卡 4-bit + LoRA OpenAI SSE 服务与隧道暴露
-    ├── colab-ops/              # sft-colab MCP 调度、Drive/环境自检与长训练监控 SOP
+    ├── colab-ops/              # sft-colab MCP 调度、rclone/MyDrive 同步与长训练监控 SOP
     └── eval-platform/          # 外置 evalctl 对接技能（常规题库评测，以及面向 SOP 多轮对话的对弈/质检/飞轮）
 ```
 
@@ -44,7 +45,7 @@ llm-sft-kit/
 3. **外置评测平台 `eval-platform`（可选）**：
    - 插件仅内置 `evalctl` 操作指南与门控脚本，不包含评测后端源码；是否额外安装 `evalctl` CLI 并启动后端（默认 `:9021`）由使用方自行决定。
    - 会话启动时 `SessionStart` 钩子会自动探测环境：若 `evalctl` 与后端就绪则放行对接流程；若未安装或在项目根目录放置了 `.eval_disabled`，插件会明确禁用 `eval-platform` 技能；若已安装 `evalctl` 但后端暂未启动，则提示暂未就绪（后续用户开启服务或主动要求评测时，Agent 会先运行 `evalctl system health` 重新探活再调用），且不会降级生成临时本地评测脚本。
-4. **Google Drive（可选）**：推荐通过 Google Drive 桌面端同步本机与 Colab 云端工作目录，方便本地 Agent 直接修改代码并由 Notebook 单元格执行，减少传输与读取开销；如不使用 Drive，也可自行改用 Git 或 Hugging Face Hub 同步。
+4. **Google Drive 与 `rclone`（Colab 场景推荐）**：使用本机 [`rclone`](https://rclone.org/) 配合 Colab 原生 `drive.mount('/content/drive')`，按需单向推送代码与私有数据到 `MyDrive/ColabWork/<项目名>`，训后仅拉回轻量日志与复盘产物（大权重留在云端，Colab 释放实例后仍可离线拉取与查看日志）；如不使用 Colab/Drive，也可改用本地 GPU、Kaggle 或 Git / Hugging Face Hub。
 
 ## 安装与挂载方式
 

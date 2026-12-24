@@ -97,7 +97,7 @@ def init_credentials(config: dict):
     try:
         from google.colab import userdata
 
-        for key in ("HF_TOKEN", "WANDB_API_KEY", "WAN_DB_ENTITY", "HF_REPO_ID"):
+        for key in ("HF_TOKEN", "WANDB_API_KEY", "WANDB_ENTITY", "HF_REPO_ID"):
             if key not in os.environ:
                 try:
                     val = userdata.get(key)
@@ -167,6 +167,17 @@ def flush_dual_loggers():
             pass
 
 
+def close_dual_loggers():
+    for attr in ("stdout", "stderr"):
+        stream = getattr(sys, attr, None)
+        if getattr(stream, "_is_dual_logger", False):
+            try:
+                stream.close()
+            except Exception:
+                pass
+            setattr(sys, attr, stream.terminal)
+
+
 def deep_merge_dicts(base: dict, override: dict) -> dict:
     """Recursively merge override into base."""
     merged = base.copy()
@@ -182,6 +193,14 @@ def get_git_commit() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL).decode("utf-8").strip()
     except Exception:
+        stamp = Path(".git_commit")
+        if stamp.exists():
+            try:
+                val = stamp.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+            except Exception:
+                pass
         return "unknown_or_not_git"
 
 
@@ -687,6 +706,24 @@ def sync_to_hf_hub(run_dir: Path, hf_repo_id: str | None, version_tag: str = "v1
 def release_colab_runtime(auto_disconnect: bool):
     flush_dual_loggers()
     if auto_disconnect and os.path.exists("/content"):
+        if Path("/content/drive/MyDrive").exists():
+            print("Flushing Google Drive FUSE mount before releasing Colab runtime...")
+            close_dual_loggers()
+            try:
+                os.chdir("/content")
+            except Exception:
+                pass
+            try:
+                os.sync()
+            except Exception:
+                pass
+            try:
+                from google.colab import drive
+
+                drive.flush_and_unmount()
+            except Exception as exc:
+                print(f"Google Drive flush_and_unmount warning: {exc}")
+                time.sleep(5)
         try:
             from google.colab import runtime
 
